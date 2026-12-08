@@ -91,6 +91,39 @@ describe("MCP tool schema advertisement", () => {
 		);
 	});
 
+	// A discriminator union (`Type.Union([Type.Object(…), …])`, which is what
+	// pi-agent-browser-native's agent_browser_electron declares) describes objects
+	// only. It goes on the wire with the instance type added, variants intact —
+	// refusing it failed every turn of the session, not just that tool.
+	it("advertises a union of object variants as an object schema, variants intact", async () => {
+		const variants = [
+			{ type: "object", properties: { action: { type: "string", enum: ["list"] } }, required: ["action"], additionalProperties: false },
+			{ type: "object", properties: { action: { type: "string", enum: ["launch"] } }, required: ["action"], additionalProperties: false },
+		];
+		const server = createToolServer("custom-tools", [
+			{ name: "union_tool", description: "", inputSchema: { anyOf: variants }, handler: async () => ({ content: [] }) },
+		]);
+		const { request } = await connectClient(server);
+		const schema = (await request("tools/list", {})).result.tools[0].inputSchema;
+		assert.strictEqual(schema.type, "object");
+		assert.deepStrictEqual(schema.anyOf, variants);
+	});
+
+	it("still rejects a union with a non-object variant, naming the tool", () => {
+		assert.throws(
+			() =>
+				createToolServer("custom-tools", [
+					{
+						name: "mixed_tool",
+						description: "",
+						inputSchema: { anyOf: [{ type: "object", properties: {} }, { type: "string" }] },
+						handler: async () => ({ content: [] }),
+					},
+				]),
+			/mixed_tool: MCP tool parameters must be an object schema/,
+		);
+	});
+
 	before(async () => {
 		const server = createToolServer("custom-tools", [
 			{
