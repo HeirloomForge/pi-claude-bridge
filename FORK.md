@@ -6,17 +6,15 @@ Initial upstream base: `07507489c0c54f7f978ab752eb9beb5cc0960f24`.
 
 Our changes are limited to:
 
-- Resuming retained tool-result history after Pi's explicit compact-and-retry.
-- Defaulting `provider.takeOverCompaction` to `false`. Our workstation compactor owns session compaction. Setting it to `true` explicitly restores upstream behavior.
 - Passive subscription usage bars sourced only from Claude Code SDK events.
-- Restoring captured custom-section order after transcript replay, with complete byte-for-byte validation (not fuzzy prompt adoption).
+- Identifying to Claude as `tidy-ve` (`CLAUDE_CODE_ENTRYPOINT`, `src/cc-child.ts`).
 - Loading the bridge into pi-subagents foreground children. They run in the parent's process with its provider registry but without ambient extensions, so no bridge hook captured their prompts and every turn failed closed. The bridge appends itself to the session's required child extensions at `before_agent_start` (`src/subagent-children.ts`), after Tidy's guards register theirs at `session_start`. A foreground `/run` issued before the session's first prompt still runs without the bridge and fails closed, as before.
 - Warning when a model other than the requested one answers (`message_start.model`). On this workstation, `~/.claude/settings.json` points Claude Code at the local haiku-router (`127.0.0.1:8787`), which sends every id containing "sonnet" to a local model. So `claude-bridge/claude-sonnet-5-5` was answered by `glm-5.3-flash-exl3`, while Opus ids pass through to Anthropic.
-- Advertising a tool's discriminator union as an MCP object schema: `Type.Union([Type.Object(…), …])` (pi-agent-browser-native's `agent_browser_electron`) has a top-level `anyOf` and no `type`, which the old object-schema assert refused — taking down every turn of a session, not just that tool. The instance `type: "object"` is added alongside the variants; a scalar schema or a union with a non-object variant still fails loudly and names the tool (`src/mcp-server.ts`).
+- Allowing a tool's discriminator union through the MCP object-schema assert (`Type.Union([Type.Object(…), …])`, pi-agent-browser-native's `agent_browser_electron`): upstream now flattens top-level `anyOf`/`oneOf` into a flat object schema at `tools/list`; the fork's assert keeps accepting all-object unions instead of refusing them at construction (`src/mcp-server.ts`).
 - Regression tests and this documentation.
 - Patched transitive dependencies within upstream's declared version ranges.
 
-This setting covers manual and automatic session compaction, including overflow recovery. It does not route `/tree` branch summaries or `/bug` reports to the local model. Claude Code's own auto-compaction remains disabled through `DISABLE_AUTO_COMPACT=1`.
+Upstream now owns compaction the same way by default: `session_before_compact` only records the summary session, and Pi's own compactor (in pi-config, `agent/extensions/workstation-compaction-model.ts`) supplies the summary. Claude Code's own auto-compaction remains disabled through `DISABLE_AUTO_COMPACT=1`. The fork's prompt-capture and overflow-retry mechanisms were retired by upstream's session-transcript rewrite; its compaction-resume coverage lives in upstream's integration tests.
 
 ## Installation
 
@@ -91,8 +89,8 @@ PI_COMPAT_HOST_ROOT="$(npm root -g)/@earendil-works/pi-coding-agent" npm run tes
 node --env-file-if-exists=.env.test --import tsx tests/int-compact-retry.mjs
 ```
 
-Inspect the merge, especially `session_before_compact`, `session_compact`, tool-result routing, and session import. Resolve any conflict by preserving external compaction as the default. Run the local-compactor tests in pi-config too, then push the tested fork commit and update the full SHA in pi-config's `agent/settings.json`. `pi update --extensions` installs the pinned ref; it does not advance that pin to a newer upstream commit.
+Inspect the merge, especially `session_before_compact`, `session_compact`, tool-result routing, and session import. External compaction is upstream's default now; keep the fork features listed above (usage bars, subagent children, served-model warning, tidy-ve identity) wired into the new architecture. Run the local-compactor tests in pi-config too, then push the tested fork commit and update the full SHA in pi-config's `agent/settings.json`. `pi update --extensions` installs the pinned ref; it does not advance that pin to a newer upstream commit.
 
 `PI_COMPAT_HOST_ROOT` can point at a staged candidate package before updating global Pi. The suite's preload resolves Pi peers from that host, catching compatibility breaks that tests against our development dependencies would miss. In pi-config, `agent/bin/pi-upgrade X.Y.Z` stages a specific Pi release and runs our offline startup/theme, compaction/orchestrator and bridge gates. `--install` additionally runs a live compact-retry probe and refuses to replace a runtime while Pi sessions are running. Extension pins advance separately after their tests; do not use an unqualified daily `pi update --all` on the working setup.
 
-Prefer sending the generic recovery fix and configurable ownership upstream when authorized. If upstream adopts both, keep only our external-compaction default or configure the upstream equivalent, then retire the fork once its tests pass against the released package. No automated merges or direct edits to npm's installed files.
+No automated merges or direct edits to npm's installed files.

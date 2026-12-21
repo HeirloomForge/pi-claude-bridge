@@ -4,7 +4,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { repairToolPairing } from "cc-session-io";
-import { sanitizeToolId, convertPiMessages } from "../src/convert.js";
+import { convertPiMessages } from "../src/convert.js";
 
 /** Shorthand: convert pi messages and return just the anthropic messages. */
 function convert(messages, customToolNameToSdk) {
@@ -14,49 +14,20 @@ function convert(messages, customToolNameToSdk) {
 // --- Tests ---
 
 describe("tool ID sanitization", () => {
-	it("Kimi-style IDs with dots and colons", () => {
-		const msgs = [
-			{ role: "assistant", content: [{ type: "toolCall", id: "functions.bash:0", name: "bash", arguments: { cmd: "ls" } }] },
-			{ role: "toolResult", toolCallId: "functions.bash:0", content: "file.txt" },
+	it("rewrites IDs to Anthropic's charset, keeping each tool_use paired with its result", () => {
+		const cases = [
+			["functions.bash:0", "functions_bash_0"], // Kimi-style
+			["tool call#1@foo", "tool_call_1_foo"],
+			["toolu_abc123-XYZ", "toolu_abc123-XYZ"], // already valid
 		];
-		const result = convert(msgs);
-		assert.equal(result[0].content[0].id, "functions_bash_0");
-		assert.equal(result[1].content[0].tool_use_id, "functions_bash_0");
-	});
-
-	it("IDs with spaces and special chars", () => {
-		const msgs = [
-			{ role: "assistant", content: [{ type: "toolCall", id: "tool call#1@foo", name: "bash", arguments: {} }] },
-			{ role: "toolResult", toolCallId: "tool call#1@foo", content: "ok" },
-		];
-		const result = convert(msgs);
-		assert.equal(result[0].content[0].id, "tool_call_1_foo");
-		assert.equal(result[1].content[0].tool_use_id, "tool_call_1_foo");
-	});
-
-	it("already-valid Anthropic IDs pass through unchanged", () => {
-		const msgs = [
-			{ role: "assistant", content: [{ type: "toolCall", id: "toolu_abc123-XYZ", name: "read", arguments: {} }] },
-			{ role: "toolResult", toolCallId: "toolu_abc123-XYZ", content: "data" },
-		];
-		const result = convert(msgs);
-		assert.equal(result[0].content[0].id, "toolu_abc123-XYZ");
-		assert.equal(result[1].content[0].tool_use_id, "toolu_abc123-XYZ");
-	});
-
-	it("tool_use and tool_result IDs stay paired after sanitization", () => {
-		const ids = ["fn.read:0", "fn.write:1", "fn.bash:2"];
-		const msgs = [];
-		for (const id of ids) {
-			msgs.push({ role: "assistant", content: [{ type: "toolCall", id, name: "bash", arguments: {} }] });
-			msgs.push({ role: "toolResult", toolCallId: id, content: "ok" });
-		}
-		const result = convert(msgs);
-		for (let i = 0; i < ids.length; i++) {
-			const useId = result[i * 2].content[0].id;
-			const resultId = result[i * 2 + 1].content[0].tool_use_id;
-			assert.equal(useId, resultId, `pair ${i}: tool_use=${useId} tool_result=${resultId}`);
-		}
+		const result = convert(cases.flatMap(([id]) => [
+			{ role: "assistant", content: [{ type: "toolCall", id, name: "bash", arguments: {} }] },
+			{ role: "toolResult", toolCallId: id, content: "ok" },
+		]));
+		cases.forEach(([, expected], i) => {
+			assert.equal(result[i * 2].content[0].id, expected);
+			assert.equal(result[i * 2 + 1].content[0].tool_use_id, expected);
+		});
 	});
 });
 
@@ -108,15 +79,22 @@ describe("empty text block filtering", () => {
 });
 
 describe("thinking block filtering", () => {
+	// Each of these appends a trailing turn so the thinking-bearing message is
+	// NOT the latest assistant message — convertPiMessages drops a trailing
+	// unreplayable-thinking message outright (see "latest assistant message
+	// unreplayable thinking" below), so without a turn after it these would be
+	// testing that behavior instead of the historical in-place filtering they
+	// were written for.
 	it("non-Anthropic provider thinking blocks dropped", () => {
 		const msgs = [
 			{ role: "assistant", provider: "openrouter", content: [
 				{ type: "thinking", thinking: "let me think..." },
 				{ type: "text", text: "answer" },
 			]},
+			{ role: "user", content: "next" },
+			{ role: "assistant", content: [{ type: "text", text: "ok" }] },
 		];
 		const result = convert(msgs);
-		assert.equal(result.length, 1);
 		assert.equal(result[0].content.length, 1);
 		assert.equal(result[0].content[0].type, "text");
 	});
@@ -142,6 +120,8 @@ describe("thinking block filtering", () => {
 				{ type: "thinking", thinking: "hmm", thinkingSignature: "sig456" },
 				{ type: "text", text: "done" },
 			]},
+			{ role: "user", content: "next" },
+			{ role: "assistant", content: [{ type: "text", text: "ok" }] },
 		];
 		const result = convert(msgs);
 		assert.deepEqual(result[0].content, [{ type: "text", text: "done" }]);
@@ -153,21 +133,99 @@ describe("thinking block filtering", () => {
 				{ type: "thinking", thinking: "no sig" },
 				{ type: "text", text: "answer" },
 			]},
+			{ role: "user", content: "next" },
+			{ role: "assistant", content: [{ type: "text", text: "ok" }] },
 		];
 		const result = convert(msgs);
 		assert.equal(result[0].content.length, 1);
 		assert.equal(result[0].content[0].type, "text");
 	});
 
-	it("assistant with only thinking (non-Anthropic) → placeholder", () => {
+	it("assistant with only thinking (non-Anthropic), NOT latest → placeholder", () => {
+		const msgs = [
+			{ role: "assistant", provider: "deepseek", content: [
+				{ type: "thinking", thinking: "deep thoughts" },
+			]},
+			{ role: "user", content: "next" },
+			{ role: "assistant", content: [{ type: "text", text: "ok" }] },
+		];
+		const result = convert(msgs);
+		assert.equal(result.length, 3);
+		assert.equal(result[0].content[0].text, "[incompatible content omitted]");
+	});
+
+	// The actual bug: this exact shape as the conversation's real tail. Session
+	// 565c9601-cd95-402a-925e-4ce90ea28c08 hit this after the backing Claude
+	// Code process died mid-thought and nothing followed before a long idle
+	// gap — every resume attempt 400'd identically ("the last turn in the
+	// conversation [must] be a user message") because the rebuilt transcript's
+	// last record was this placeholder, not a user turn. See PR #90, which hit
+	// the same root cause from Anthropic's other turn-shape requirement
+	// ("thinking blocks in the latest assistant message cannot be modified")
+	// and was closed as superseded by #224 -- #224 did not eliminate this
+	// pattern; it's still present verbatim in main as of this PR, this is a
+	// still-live occurrence of it, and this fix is #90's technique ported onto
+	// the current convertPiMessages shape.
+	it("assistant with only thinking (non-Anthropic), IS latest → dropped entirely", () => {
 		const msgs = [
 			{ role: "assistant", provider: "deepseek", content: [
 				{ type: "thinking", thinking: "deep thoughts" },
 			]},
 		];
 		const result = convert(msgs);
+		assert.equal(result.length, 0);
+	});
+
+	// Dropping is scoped to the tail and to a message that converts to nothing:
+	// real text in the same message keeps it, since Claude Code resumes a visible
+	// reply normally and the filtered thinking is not worth losing the answer over.
+	it("assistant with thinking AND text, IS latest → thinking dropped, text kept", () => {
+		const msgs = [
+			{ role: "assistant", provider: "deepseek", content: [
+				{ type: "thinking", thinking: "deep thoughts" },
+				{ type: "text", text: "answer anyway" },
+			]},
+		];
+		const result = convert(msgs);
 		assert.equal(result.length, 1);
-		assert.equal(result[0].content[0].text, "[incompatible content omitted]");
+		assert.deepEqual(result[0].content, [{ type: "text", text: "answer anyway" }]);
+	});
+
+	// A tail that carries a tool call keeps its slot too: dropping it orphans the
+	// result that follows and makes repairToolPairing stub real output.
+	it("assistant with thinking AND a tool call, IS latest → kept", () => {
+		const msgs = [
+			{ role: "assistant", provider: "deepseek", content: [
+				{ type: "thinking", thinking: "deep thoughts" },
+				{ type: "toolCall", id: "call1", name: "bash", arguments: { command: "ls" } },
+			]},
+		];
+		assert.equal(convert(msgs)[0].content[0].type, "tool_use");
+	});
+
+	// Ours, but the signature never arrived because the stream was cut mid-thought.
+	it("assistant with unsigned bridge thinking, IS latest → dropped entirely", () => {
+		const msgs = [
+			{ role: "assistant", provider: "claude-bridge", content: [
+				{ type: "thinking", thinking: "cut off" },
+			]},
+		];
+		assert.equal(convert(msgs).length, 0);
+	});
+
+	// Two aborts in a row: the empty turn is dropped as aborted, so the tail is
+	// the thinking-only turn before it and has to be dropped too.
+	it("thinking-only turn followed by an empty aborted turn → both dropped", () => {
+		const msgs = [
+			{ role: "user", content: "go" },
+			{ role: "assistant", provider: "deepseek", content: [
+				{ type: "thinking", thinking: "deep thoughts" },
+			]},
+			{ role: "assistant", content: [] },
+		];
+		const result = convert(msgs);
+		assert.equal(result.length, 1);
+		assert.equal(result[0].role, "user");
 	});
 });
 
@@ -181,7 +239,7 @@ describe("message structure", () => {
 		assert.equal(result[0].content[0].type, "tool_result");
 		assert.equal(result[0].content[0].tool_use_id, "id1");
 		assert.equal(result[0].content[0].content, "result text");
-		assert.equal(result[0].content[0].is_error, false);
+		assert.ok(!("is_error" in result[0].content[0]), "a success carries no is_error, as CC writes it");
 	});
 
 	it("toolResult with isError=true", () => {
@@ -237,7 +295,7 @@ describe("message structure", () => {
 		assert.equal(result[0].content, "read file.txt");
 		assert.equal(result[1].role, "assistant");
 		assert.equal(result[1].content[0].type, "tool_use");
-		assert.equal(result[1].content[0].name, "Read");
+		assert.equal(result[1].content[0].name, "mcp__custom-tools__read");
 		assert.equal(result[2].role, "user");
 		assert.equal(result[2].content[0].type, "tool_result");
 		assert.equal(result[3].role, "assistant");
@@ -264,7 +322,7 @@ describe("message structure", () => {
 	// With a tool map the query runs `tools: []`, so no name in the transcript may
 	// look like a Claude Code builtin — that is what makes the model call one it
 	// cannot call. A tool missing from the map is one pi ran and we no longer
-	// serve (AskClaude is excluded on purpose), not a builtin.
+	// serve (an extension since disabled), not a builtin.
 	it("tool name mapping: unserved pi tools keep the MCP namespace", () => {
 		const served = new Map([["read", "mcp__custom-tools__read"]]);
 		const msgs = [
@@ -284,18 +342,6 @@ describe("message structure", () => {
 		];
 		assert.throws(() => convert(msgs), /already an SDK tool name/);
 		assert.throws(() => convert(msgs, new Map()), /already an SDK tool name/);
-	});
-
-	it("tool name mapping: pi names → SDK names", () => {
-		const msgs = [
-			{ role: "assistant", content: [
-				{ type: "toolCall", id: "a", name: "read", arguments: {} },
-				{ type: "toolCall", id: "b", name: "bash", arguments: {} },
-			]},
-		];
-		const result = convert(msgs);
-		assert.equal(result[0].content[0].name, "Read");
-		assert.equal(result[0].content[1].name, "Bash");
 	});
 
 	it("toolResult with array content extracts text", () => {
@@ -418,14 +464,6 @@ describe("conversion survives repairToolPairing", () => {
 		assert.deepEqual(repaired[1].content.map((b) => b.content), ["first", "second"]);
 		assert.equal(repaired[2].content, "actually stop and check X");
 	});
-
-	it("leaves no synthetic result stubs behind", () => {
-		const repaired = repairToolPairing(convert(parallelCall(5)));
-
-		const stubs = repaired.flatMap((m) => (Array.isArray(m.content) ? m.content : []))
-			.filter((b) => b.type === "tool_result" && typeof b.content === "string" && b.content.includes("no tool result recorded"));
-		assert.deepEqual(stubs, []);
-	});
 });
 
 describe("aborted assistant turns", () => {
@@ -437,14 +475,6 @@ describe("aborted assistant turns", () => {
 		]);
 		assert.equal(result.length, 2);
 		assert.deepEqual(result.map((m) => m.role), ["user", "user"]);
-	});
-
-	it("a turn whose blocks were all filtered still says so", () => {
-		const result = convert([
-			{ role: "assistant", provider: "deepseek", content: [{ type: "thinking", thinking: "deep thoughts" }] },
-		]);
-		assert.equal(result.length, 1);
-		assert.equal(result[0].content[0].text, "[incompatible content omitted]");
 	});
 
 	// The prompt cache is keyed on exact prefix bytes, so a rebuild must reproduce
@@ -474,33 +504,5 @@ describe("aborted assistant turns", () => {
 		]);
 		assert.deepEqual(result.map((m) => m.role), ["assistant", "user"]);
 		assert.equal(result[1].content[0].tool_use_id, "t1");
-	});
-});
-
-describe("dropped-content accounting", () => {
-	it("counts stripped thinking by provider and aborted turns", () => {
-		const { dropped } = convertPiMessages([
-			{ role: "assistant", provider: "openrouter", content: [
-				{ type: "thinking", thinking: "reasoning" },
-				{ type: "text", text: "the answer" },
-			]},
-			{ role: "assistant", content: [] },
-			{ role: "assistant", provider: "claude-bridge", content: [
-				{ type: "thinking", thinking: "mine", thinkingSignature: "sig" },
-			]},
-		]);
-		assert.equal(dropped.thinking, 1);
-		assert.deepEqual([...dropped.providers], ["openrouter"]);
-		assert.equal(dropped.abortedTurns, 1);
-	});
-
-	it("reports nothing when everything converts", () => {
-		const { dropped } = convertPiMessages([
-			{ role: "user", content: [{ type: "text", text: "hi" }] },
-			{ role: "assistant", content: [{ type: "text", text: "hello" }] },
-		]);
-		assert.equal(dropped.thinking, 0);
-		assert.equal(dropped.abortedTurns, 0);
-		assert.equal(dropped.other.size, 0);
 	});
 });

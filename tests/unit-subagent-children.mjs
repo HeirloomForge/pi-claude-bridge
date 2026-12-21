@@ -6,11 +6,9 @@
  * pi-subagents runs a foreground child in the parent's process without ambient
  * extensions but with the parent's provider registry. Before the fix, the parent's
  * provider served the child's turns while no bridge handler ever saw the child's
- * before_agent_start, so every turn failed with "prompt-capture: no capture for
- * this N-char system prompt". These tests play pi-subagents' side of the contract:
- * read the required-extension registry for the parent session, load the listed
- * path as a fresh module instance into a child sharing the parent's registry, and
- * resolve the child's prompt from the parent's provider.
+ * events. These tests play pi-subagents' side of the contract: read the
+ * required-extension registry for the parent session and load the listed path as
+ * a fresh module instance into a child sharing the parent's registry.
  */
 
 import { describe, it } from "node:test";
@@ -38,7 +36,7 @@ function activateWithMockPi(activateFn = activate) {
 	return { emit, registered };
 }
 
-function sessionCtx(sessionId, modelRegistry) {
+function sessionCtx(sessionId, modelRegistry = { getProvider: () => undefined }) {
 	return { sessionManager: { getSessionId: () => sessionId }, modelRegistry, mode: "print" };
 }
 
@@ -83,18 +81,19 @@ describe("foreground subagent children", () => {
 		const childCtx = sessionCtx("fg-child", { getProvider: (id) => (id === PROVIDER_ID ? {} : undefined) });
 		child.emit("session_start", { reason: "startup" }, childCtx);
 		assert.deepEqual(child.registered, [], "the child serves through the parent's inherited provider");
-		child.emit("before_agent_start", { systemPrompt: CHILD_PROMPT, systemPromptOptions: {} }, childCtx);
 
-		// The parent's provider resolves the child's prompt.
-		assert.equal(__test.promptCaptures.resolveOrDerive(CHILD_PROMPT)?.assembledPrompt, CHILD_PROMPT);
-		child.emit("session_shutdown");
-		parent.emit("session_shutdown");
+		// The child instance loads the bridge (its before_agent_start now runs in
+		// the child too) and serves through the parent's inherited provider.
+		child.emit("before_agent_start", { systemPrompt: CHILD_PROMPT }, childCtx);
+		assert.deepEqual(child.registered, []);
+		child.emit("session_shutdown", {}, childCtx);
+		parent.emit("session_shutdown", {}, childCtx);
 		assert.deepEqual(requiredChildExtensions("fg-parent"), [], "shutdown releases the registration");
 	});
 
 	it("leaves session_start to hosts registering through pi-subagents' API", () => {
 		const parent = activateWithMockPi();
-		const ctx = sessionCtx("host-first", {});
+		const ctx = sessionCtx("host-first");
 		parent.emit("session_start", { reason: "startup" }, ctx);
 		// Throws if the bridge had taken the session's slot at session_start.
 		const host = registerRequiredChildExtensions("host-first", [HOST_EXTENSION]);
@@ -104,7 +103,7 @@ describe("foreground subagent children", () => {
 		assert.deepEqual(requiredChildExtensions("host-first").map(({ id }) => id), ["tidy-guards", "pi-claude-bridge"],
 			"the bridge appends once to the host's snapshot");
 
-		parent.emit("session_shutdown");
+		parent.emit("session_shutdown", {}, ctx);
 		assert.equal(requiredChildExtensions("host-first"), host.frozen, "shutdown restores the host's own snapshot");
 		host.dispose();
 		assert.deepEqual(requiredChildExtensions("host-first"), [], "so the host's identity-checked dispose still clears it");
@@ -112,13 +111,13 @@ describe("foreground subagent children", () => {
 
 	it("follows the session id across a switch", () => {
 		const parent = startParent("switch-a");
-		const ctx = sessionCtx("switch-b", {});
+		const ctx = sessionCtx("switch-b");
 		parent.emit("session_start", { reason: "new" }, ctx);
 		parent.emit("before_agent_start", { systemPrompt: PARENT_PROMPT, systemPromptOptions: {} }, ctx);
 		assert.deepEqual(requiredChildExtensions("switch-a"), [], "the previous session's registration is released");
 		assert.equal(requiredChildExtensions("switch-b").length, 1);
 
-		parent.emit("session_shutdown");
+		parent.emit("session_shutdown", {}, ctx);
 		assert.deepEqual(requiredChildExtensions("switch-b"), []);
 	});
 });

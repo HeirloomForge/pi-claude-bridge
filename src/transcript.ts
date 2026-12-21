@@ -3,74 +3,29 @@
  * the bridge's downstream consumers.
  *
  * System messages carry the base prompt and tool set plus later section patches and tool
- * deltas. pi-ai replays that state, but preserves section replay order. Prompt capture
- * keys come from pi's canonical section builder, so a deleted and re-added section must
- * be ranked back into canonical order before the bridge performs its exact-key lookup.
+ * deltas. pi-ai replays that state; the bridge forwards pi's own join of it
+ * (getSystemMessageText) as the system prompt, in pi-ai's replay order, with no reordering
+ * or text handling of its own.
  */
 import {
-	contentText,
 	getCurrentSystemMessage,
 	getCurrentTools,
+	getSystemMessageText,
 	type Context,
-	type SystemMessage,
 } from "@earendil-works/pi-ai";
-
-/** pi's canonical built-in section order. Custom order comes from the captured
- *  prompt options, not Map insertion order: a newly discovered section may precede
- *  one retained by compaction even though its transcript patch arrives later. */
-const SECTION_RANK = new Map<string, number>([
-	["preamble", 0], ["tools", 1], ["rules", 2], ["docs", 3], ["addendum", 4],
-	["project_context", 5], ["skills", 6], ["cwd", 7],
-]);
-
-/**
- * The map's entries, stably sorted by canonical rank. A name absent from the rank table
- * inherits its replayed predecessor's rank, so an already-canonical replay remains
- * unchanged and custom sections retain their position.
- */
-function stableRanked(sections: Map<string, string>, ranks: Map<string, number>): Map<string, string> {
-	let predecessorRank = -1;
-	const ranked = [...sections].map(([name, value]) => {
-		const rank = ranks.get(name) ?? predecessorRank;
-		predecessorRank = rank;
-		return { name, value, rank };
-	});
-	ranked.sort((a, b) => a.rank - b.rank);
-	return new Map(ranked.map(({ name, value }) => [name, value]));
-}
-
-/** Render replayed system state in the same section order as pi's prompt builder. */
-export function canonicalSystemPrompt(
-	message: SystemMessage | undefined,
-	customSectionOrder?: readonly string[],
-): string | undefined {
-	if (!message) return undefined;
-	const ranks = new Map(SECTION_RANK);
-	for (const name of customSectionOrder ?? []) {
-		if (!ranks.has(name)) ranks.set(name, ranks.size);
-	}
-	const sections = new Map<string, string>(
-		Object.entries(message.sections ?? {}).filter((entry): entry is [string, string] => entry[1] !== null),
-	);
-	const parts = [contentText(message.content), ...stableRanked(sections, ranks).values()]
-		.filter((part) => part.length > 0);
-	return parts.length > 0 ? parts.join("\n\n") : undefined;
-}
 
 /**
  * Restore the prompt and tools fields expected by the bridge and remove prompt-state
  * messages from conversation history. Contexts without system messages are returned
  * unchanged because systemless one-off calls already use the bridge-compatible shape.
  */
-export function toBridgeContext(
-	context: Context,
-	renderPrompt: (message: SystemMessage | undefined) => string | undefined = canonicalSystemPrompt,
-): Context {
+export function toBridgeContext(context: Context): Context {
 	if (!context.messages.some((message) => message.role === "system")) return context;
+	const head = getCurrentSystemMessage(context.messages);
 	const tools = getCurrentTools(context.messages);
 	return {
 		...context,
-		systemPrompt: renderPrompt(getCurrentSystemMessage(context.messages)),
+		systemPrompt: head ? getSystemMessageText(head) || undefined : undefined,
 		tools: tools.length > 0 ? tools : undefined,
 		messages: nonSystemMessages(context.messages),
 	};

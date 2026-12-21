@@ -25,7 +25,7 @@ function harness(t, mode = "tui") {
 		registerProvider() {}, registerTool() {},
 	});
 	const context = {
-		mode, model: bridgeModel, ui: { notify() {} },
+		mode, model: bridgeModel, ui: { notify() {} }, sessionManager: { getSessionId: () => "usage-harness" }, cwd: process.cwd(),
 		modelRegistry: { getProvider: () => ({}) },
 	};
 	function emit(name, event = {}, ctx = context) {

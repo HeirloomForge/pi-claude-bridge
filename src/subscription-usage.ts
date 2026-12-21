@@ -42,7 +42,7 @@ export class SubscriptionUsage {
 
 	start(pi: ExtensionAPI, ctx: ExtensionContext): void {
 		this.stop();
-		if (ctx.mode !== "tui") return;
+		if (ctx.mode !== "tui" || !pi.events) return;
 		this.pi = pi;
 		for (const window of WINDOWS) {
 			pi.events.emit("powerbar:register-segment", {
