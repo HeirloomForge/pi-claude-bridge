@@ -8,7 +8,7 @@
 
 - **Add: Bridge-native subscription usage bars** — publish five-hour and weekly utilization and reset countdowns to Powerbar from the existing Claude Code SDK stream only. No credential reads, direct usage endpoint requests, or additional model calls. Missing or expired observations show `?`, and bars clear when switching away from the Bridge. Enable the dedicated segments as described in FORK.md.
 
-- **Add: Claude Opus 5.6 and Sonnet 5.6** — `claude-opus-5-6` and `claude-sonnet-5-6` arrive via the pi-ai 1.11.0 catalog, which declares 1M for both. Opus 5.6 is registered at 1M (`[1m]`) on the owner's confirmation; its live probe was blocked by the weekly subscription limit (resets 2026-12-26), so confirm with `diag/context-size.mjs` after the reset. Sonnet 5.6 stays at 200K until probed the same way.
+- **Add: Claude Opus 5.6 and Sonnet 5.6** — `claude-opus-5-6` and `claude-sonnet-5-6` arrive via the pi-ai 1.11.0 catalog. Both measured 2026-12-22 on Max with Extra Usage off: bare and `[1m]` ids serve 1M (128K max output), so both are in `MEASURED_ONE_M`.
 
 - **Fix: cut resolution keeps a sibling attachment sharing a parent** — Raised in #327; not seen in real transcripts. Thanks @Oskii.
 - **Fix: no 400 loop when the last turn converts to nothing (#248)** — A rebuilt session whose tail was thinking from another provider, or a reply cut off mid-thought, ended on a placeholder the API rejects, and every retry failed the same way. That turn is now dropped, in the provider and in AskClaude. Thanks @vnetmx.

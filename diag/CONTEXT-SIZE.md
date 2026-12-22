@@ -72,6 +72,10 @@ the footnote below the table).
 | `claude-mythos-5-1[1m]`  | —                | —               | 1M               | —               |
 | `claude-fable-5-2`        | —                | —               | 1M               | —               |
 | `claude-fable-5-2[1m]`   | —                | —               | 1M               | —               |
+| `claude-opus-5-6`         | —                | —               | 1M               | —                |
+| `claude-opus-5-6[1m]`     | —                | —               | 1M               | —                |
+| `claude-sonnet-5-6`       | —                | —               | 1M               | —                |
+| `claude-sonnet-5-6[1m]`   | —                | —               | 1M               | —                |
 | `claude-sonnet-5-5`       | 1M               | 1M              | —                | —               |
 | `claude-sonnet-5-5[1m]`  | 1M               | 1M              | —                | —               |
 | `claude-opus-5-5`         | 1M               | 1M              | 1M               | —               |
@@ -110,6 +114,11 @@ both the bare id and `[1m]` on Max with credits off (128K max output either
 way), the same shape as Opus 4.7 — the suffix is not what buys the window
 there. The bridge still requests `[1m]`, which is what keeps its
 `MEASURED_ONE_M` entry safe on the plans below.
+
+Measured 2026-12-22, Max with no Extra Usage credits (SDK 0.3.321, Claude Code
+2.1.321, four-combo probe): Opus 5.6 and Sonnet 5.6 serve 1M from both the bare
+id and `[1m]` — 128K max output either way, matching the 4.7+ generation.
+Both are in `MEASURED_ONE_M`.
 
 Measured 2026-09-28, Pro without Extra Usage: Sonnet 5.5 serves 1M from both
 the bare id and `[1m]` — no credits gate, matching Anthropic's docs, so its

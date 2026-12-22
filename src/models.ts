@@ -109,9 +109,10 @@ const MEASURED_ONE_M = new Set([
 	// bare serves 200K, [1m] serves 1M (Max, CC 2.1.319, 2026-11-10).
 	"claude-fable-5-2",
 	"claude-opus-5-5",
-	// pi-ai 1.11.0 declares 1M; live [1m] probe blocked by the weekly limit
-	// on 2026-12-22 (resets Dec 26) — confirm with diag/context-size.mjs then.
+	// Measured 2026-12-22 on Max, credits off: bare and [1m] both serve 1M.
 	"claude-opus-5-6",
+	// Measured 2026-12-22 on Max, credits off: bare and [1m] both serve 1M.
+	"claude-sonnet-5-6",
 	"claude-opus-5",
 	"claude-opus-4-8",
 	"claude-opus-4-7",
